@@ -69,6 +69,51 @@ mise exec -- mix build
 mise exec -- ./bin/symphony ./WORKFLOW.md
 ```
 
+## Run a finite task graph from an agent
+
+Build `bin/symphony` with `mix build` as shown above. The `dag` commands produce one JSON object on
+stdout and can be called from any directory. They use the local Git and Codex CLI installations.
+The long-running tracker service and the Herdr demo are independent of this command.
+
+```bash
+/path/to/bin/symphony dag validate --tasks /path/to/tasks
+/path/to/bin/symphony dag run --project /path/to/project --tasks /path/to/tasks \
+  --jobs 4 --check 'make test' --output /tmp/refactor-run
+/path/to/bin/symphony dag status --output /tmp/refactor-run
+```
+
+Provide one `.md` file per task. The body is the instruction for Codex. IDs are unique,
+case-insensitively, and use letters, digits, dots, underscores or hyphens, beginning with a letter
+or digit. With no explicit `id`, Symphony uses the filename without `.md`. The command runs all
+submitted tasks and writes their statuses only to the run report.
+
+```markdown
+---
+id: remove-old-api
+dependencies: [migrate-orders, migrate-billing]
+---
+
+Remove the old API after both callers have migrated. Update the compatibility tests.
+```
+
+Symphony validates the graph before starting. The run takes a local copy of the project's
+committed HEAD, creates a Git worktree per ready task and runs at most four Codex workers by
+default. It integrates task commits one at a time and runs the required `--check` shell command
+on the combined result. Only successful integration and verification release dependencies.
+A failed task leaves its worktree and log available, blocks its dependents and lets independent
+tasks continue. The run keeps its output in a fresh directory, which defaults to a unique
+temporary path if `--output` is omitted.
+
+For live progress, pass a fresh `--output` path and use `dag status` while the run is active.
+The report contains task states, blocked dependencies, worktree and log paths, and the final
+integration commit. `run` exits with 0 when all tasks succeed, 1 when tasks fail or are blocked,
+and 2 for invalid inputs or setup errors. A successful `status` read exits with 0.
+
+The source checkout keeps its original HEAD and worktree contents. Review the result in the
+reported `checkout` directory. To import the result into the source repository, fetch the
+reported commit from that checkout and merge it after inspection. A failed run can still
+contain successful independent commits.
+
 ## Configuration
 
 Pass a custom workflow file path to `./bin/symphony` when starting the service:

@@ -12,6 +12,9 @@ _In this [demo video](.github/media/symphony-demo.mp4), Symphony monitors a Line
 
 ## Running Symphony
 
+Agents can submit a local Markdown task graph with `symphony dag` and read its progress and results
+as JSON. [Run a finite task graph](elixir/README.md#run-a-finite-task-graph-from-an-agent).
+
 ### Requirements
 
 Symphony works best in codebases that have adopted
