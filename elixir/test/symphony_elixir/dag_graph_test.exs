@@ -4,11 +4,19 @@ defmodule SymphonyElixir.DAGGraphTest do
   alias SymphonyElixir.DAG.Graph
 
   @tag :tmp_dir
-  test "loads Markdown tasks with explicit and filename-derived IDs", %{tmp_dir: directory} do
+  test "loads Markdown tasks with explicit and filename-derived IDs, check and files metadata", %{tmp_dir: directory} do
     File.write!(Path.join(directory, "first.md"), "Add the new API.")
-    File.write!(Path.join(directory, "last.md"), "---\nid: migrate\ndependencies: [first]\n---\nMigrate the caller.")
 
-    assert {:ok, [%{id: "first", dependencies: []}, %{id: "migrate", dependencies: ["first"]}]} = Graph.load(directory)
+    File.write!(
+      Path.join(directory, "last.md"),
+      "---\nid: migrate\ndependencies: [first]\ncheck: pytest -q\nfiles: [a.py, b.py]\n---\nMigrate the caller."
+    )
+
+    assert {:ok,
+            [
+              %{id: "first", dependencies: [], check: nil, files: []},
+              %{id: "migrate", dependencies: ["first"], check: "pytest -q", files: ["a.py", "b.py"]}
+            ]} = Graph.load(directory)
   end
 
   @tag :tmp_dir

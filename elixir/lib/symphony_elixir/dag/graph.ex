@@ -3,7 +3,14 @@ defmodule SymphonyElixir.DAG.Graph do
 
   alias SymphonyElixir.Workflow
 
-  @type task :: %{id: String.t(), path: Path.t(), prompt: String.t(), dependencies: [String.t()]}
+  @type task :: %{
+          id: String.t(),
+          path: Path.t(),
+          prompt: String.t(),
+          dependencies: [String.t()],
+          check: String.t() | nil,
+          files: [String.t()]
+        }
 
   @spec load(Path.t()) :: {:ok, [task()]} | {:error, String.t()}
   def load(directory) do
@@ -38,15 +45,32 @@ defmodule SymphonyElixir.DAG.Graph do
     with {:ok, %{config: config, prompt: prompt}} <- Workflow.load(path),
          id = Map.get(config, "id", Path.basename(path, ".md")),
          deps = Map.get(config, "dependencies", []),
+         check = Map.get(config, "check"),
+         files = Map.get(config, "files", []),
          true <- valid_id?(id) and is_list(deps) and Enum.all?(deps, &valid_id?/1),
+         true <- valid_optional_string?(check),
+         true <- valid_string_list?(files),
          false <- prompt == "" do
-      {:ok, %{id: id, path: path, prompt: prompt, dependencies: Enum.uniq(deps)}}
+      {:ok,
+       %{
+         id: id,
+         path: path,
+         prompt: prompt,
+         dependencies: Enum.uniq(deps),
+         check: normalize_optional_string(check),
+         files: Enum.uniq(files)
+       }}
     else
       _ -> {:error, "Invalid task #{path}: expected an ID, a list of dependency IDs and a Markdown body"}
     end
   end
 
   defp valid_id?(id), do: is_binary(id) and Regex.match?(~r/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/, id)
+  defp valid_optional_string?(nil), do: true
+  defp valid_optional_string?(value), do: is_binary(value) and String.trim(value) != ""
+  defp valid_string_list?(list), do: is_list(list) and Enum.all?(list, &(is_binary(&1) and String.trim(&1) != ""))
+  defp normalize_optional_string(nil), do: nil
+  defp normalize_optional_string(value), do: String.trim(value)
 
   defp validate(tasks) do
     ids = MapSet.new(tasks, & &1.id)

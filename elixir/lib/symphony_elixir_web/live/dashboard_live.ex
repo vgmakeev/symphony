@@ -5,6 +5,7 @@ defmodule SymphonyElixirWeb.DashboardLive do
 
   use Phoenix.LiveView, layout: {SymphonyElixirWeb.Layouts, :app}
 
+  alias SymphonyElixir.DAG
   alias SymphonyElixirWeb.{Endpoint, ObservabilityPubSub, Presenter}
   @runtime_tick_ms 1_000
 
@@ -13,6 +14,7 @@ defmodule SymphonyElixirWeb.DashboardLive do
     socket =
       socket
       |> assign(:payload, load_payload())
+      |> assign(:dag, DAG.live_report())
       |> assign(:now, DateTime.utc_now())
 
     if connected?(socket) do
@@ -26,7 +28,11 @@ defmodule SymphonyElixirWeb.DashboardLive do
   @impl true
   def handle_info(:runtime_tick, socket) do
     schedule_runtime_tick()
-    {:noreply, assign(socket, :now, DateTime.utc_now())}
+
+    {:noreply,
+     socket
+     |> assign(:dag, DAG.live_report())
+     |> assign(:now, DateTime.utc_now())}
   end
 
   @impl true
@@ -34,6 +40,7 @@ defmodule SymphonyElixirWeb.DashboardLive do
     {:noreply,
      socket
      |> assign(:payload, load_payload())
+     |> assign(:dag, DAG.live_report())
      |> assign(:now, DateTime.utc_now())}
   end
 
@@ -67,6 +74,77 @@ defmodule SymphonyElixirWeb.DashboardLive do
           </div>
         </div>
       </header>
+
+      <%= if @dag do %>
+        <% dag_tasks = dag_get(@dag, :tasks, []) %>
+        <% dag_counts = dag_task_counts(dag_tasks) %>
+        <section class="metric-grid">
+          <article class="metric-card">
+            <p class="metric-label">DAG Status</p>
+            <p class="metric-value"><%= dag_get(@dag, :status, "unknown") %></p>
+            <p class="metric-detail numeric">HEAD <%= String.slice(to_string(dag_get(@dag, :commit, "-")), 0, 10) %></p>
+          </article>
+
+          <article class="metric-card">
+            <p class="metric-label">Running</p>
+            <p class="metric-value numeric"><%= dag_counts.running %></p>
+            <p class="metric-detail">Active parallel Codex slots.</p>
+          </article>
+
+          <article class="metric-card">
+            <p class="metric-label">Succeeded</p>
+            <p class="metric-value numeric"><%= dag_counts.succeeded %> / <%= dag_counts.total %></p>
+            <p class="metric-detail">Integrated and verified tasks.</p>
+          </article>
+
+          <article class="metric-card">
+            <p class="metric-label">Failed / Blocked</p>
+            <p class="metric-value numeric"><%= dag_counts.failed %> / <%= dag_counts.blocked %></p>
+            <p class="metric-detail">Pending: <%= dag_counts.pending %></p>
+          </article>
+        </section>
+
+        <section class="section-card">
+          <div class="section-header">
+            <div>
+              <h2 class="section-title">DAG Refactoring Pipeline</h2>
+              <p class="section-copy">Live status of tasks, slots, dependencies, reviews, and integrated commits.</p>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Status</th>
+                  <th>Slot</th>
+                  <th>Dependencies</th>
+                  <th>Review</th>
+                  <th>Commit / Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={task <- dag_tasks}>
+                  <td><span class="issue-id"><%= dag_get(task, :id, "-") %></span></td>
+                  <td>
+                    <span class={state_badge_class(dag_get(task, :status, "pending"))}>
+                      <%= dag_get(task, :status, "pending") %>
+                    </span>
+                  </td>
+                  <td class="numeric"><%= if slot = dag_get(task, :slot, nil), do: "S#{slot}", else: "-" %></td>
+                  <td class="mono"><%= Enum.join(dag_get(task, :dependencies, []), ", ") %></td>
+                  <td><%= format_dag_review(dag_get(task, :review, nil)) %></td>
+                  <td class="mono">
+                    <%= if sha = dag_get(task, :commit, nil), do: String.slice(to_string(sha), 0, 10), else: "" %>
+                    <%= if reason = dag_get(task, :reason, nil), do: " " <> to_string(reason), else: "" %>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      <% end %>
 
       <%= if @payload[:error] do %>
         <section class="error-card">
@@ -323,6 +401,37 @@ defmodule SymphonyElixirWeb.DashboardLive do
 
   defp schedule_runtime_tick do
     Process.send_after(self(), :runtime_tick, @runtime_tick_ms)
+  end
+
+  defp dag_get(map, key, default) when is_map(map) do
+    case Map.fetch(map, key) do
+      {:ok, val} -> val
+      :error -> Map.get(map, Atom.to_string(key), default)
+    end
+  end
+
+  defp dag_task_counts(tasks) do
+    Enum.reduce(tasks, %{total: 0, running: 0, succeeded: 0, failed: 0, blocked: 0, pending: 0}, fn t, acc ->
+      status = t |> dag_get(:status, :pending) |> to_string()
+      acc = %{acc | total: acc.total + 1}
+
+      case status do
+        "running" -> %{acc | running: acc.running + 1}
+        "succeeded" -> %{acc | succeeded: acc.succeeded + 1}
+        "failed" -> %{acc | failed: acc.failed + 1}
+        "blocked" -> %{acc | blocked: acc.blocked + 1}
+        "pending" -> %{acc | pending: acc.pending + 1}
+        _ -> acc
+      end
+    end)
+  end
+
+  defp format_dag_review(nil), do: "-"
+
+  defp format_dag_review(review) when is_map(review) do
+    verdict = dag_get(review, :verdict, "-")
+    attempts = dag_get(review, :attempts, 0)
+    "#{verdict} (#{attempts})"
   end
 
   defp pretty_value(nil), do: "n/a"

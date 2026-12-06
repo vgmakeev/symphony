@@ -30,6 +30,35 @@ defmodule SymphonyElixir.DAGGitTest do
   end
 
   @tag :tmp_dir
+  test "preserves gitignored caches across integration and supports setup + multi-check + worktree removal", %{tmp_dir: directory} do
+    source = Path.join(directory, "source")
+    checkout = Path.join(directory, "checkout")
+    wt = Path.join(directory, "wt")
+    log = Path.join(directory, "run.log")
+    init_repo(source)
+    File.write!(Path.join(source, ".gitignore"), ".venv/\n")
+    assert {_, 0} = System.cmd("git", ["-C", source, "add", ".gitignore"])
+    assert {_, 0} = System.cmd("git", ["-C", source, "-c", "user.name=S", "-c", "user.email=s@l", "-c", "commit.gpgsign=false", "commit", "-m", "ignore"])
+
+    assert {:ok, base} = Git.clone(source, checkout, log)
+    assert :ok = Git.setup(checkout, "mkdir -p .venv && echo ok > .venv/marker", log)
+    assert :ok = Git.worktree(checkout, wt, base, log)
+    File.write!(Path.join(wt, "feature.txt"), "hello")
+    assert {:ok, commit} = Git.save(wt, "feat", base, log)
+
+    assert {:ok, integrated} =
+             Git.integrate(checkout, base, commit, [{"task verification", "test -f feature.txt"}, {"verification", "test -f .venv/marker"}], log)
+
+    assert File.exists?(Path.join(checkout, ".venv/marker"))
+    assert :ok = Git.remove_worktree(checkout, wt, log)
+    refute File.exists?(wt)
+
+    assert {:ok, "symphony/landed"} = Git.land(source, checkout, integrated, "symphony/landed", log)
+    assert {sha, 0} = System.cmd("git", ["-C", source, "rev-parse", "refs/heads/symphony/landed"])
+    assert String.trim(sha) == integrated
+  end
+
+  @tag :tmp_dir
   test "surfaces unusable worktrees, failed Git commands and failures rolling back the checkout", %{tmp_dir: directory} do
     source = Path.join(directory, "source")
     checkout = Path.join(directory, "checkout")
